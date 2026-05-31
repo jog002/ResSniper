@@ -1,6 +1,5 @@
 import subprocess
 import sys
-import urllib.request
 
 LEVEL_LABEL = {
     "info": "INFO",
@@ -51,12 +50,18 @@ def _send_ntfy(title, message, level):
         return
     server = cfg.get("server", "https://ntfy.sh").rstrip("/")
     url = f"{server}/{topic}"
-    req = urllib.request.Request(url, data=message.encode(), method="POST")
-    req.add_header("Title", title)
-    req.add_header("Priority", NTFY_PRIORITY.get(level, "3"))
-    req.add_header("Tags", NTFY_TAGS.get(level, "bell"))
     try:
-        urllib.request.urlopen(req, timeout=5)
+        import requests
+        requests.post(
+            url,
+            data=message.encode(),
+            headers={
+                "Title": title,
+                "Priority": NTFY_PRIORITY.get(level, "3"),
+                "Tags": NTFY_TAGS.get(level, "bell"),
+            },
+            timeout=5,
+        )
     except Exception as e:
         print(f"[notify] ntfy failed: {e}", file=sys.stderr)
 
