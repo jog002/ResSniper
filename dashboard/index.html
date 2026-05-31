@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ResSniper · Reservation Control</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=VT323&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="booting">
+
+<!-- power-on overlay -->
+<div id="boot">
+  <div class="boot-inner">
+    <div class="boot-line">RESSNIPER CONTROL SYSTEM v2.6</div>
+    <div class="boot-line">(C) GILLER INSTRUMENTS — NEW YORK</div>
+    <div class="boot-bar"><span></span></div>
+    <div class="boot-status" id="bootStatus">INITIALIZING SUBSYSTEMS…</div>
+  </div>
+</div>
+
+<div class="console">
+
+  <!-- ───────────────────────── NAMEPLATE / MASTER ───────────────────────── -->
+  <header class="nameplate panel">
+    <div class="brand">
+      <div class="logo-lamp" id="powerLamp"></div>
+      <div class="brand-text">
+        <h1>Res<span>Sniper</span></h1>
+        <p class="model">MODEL RS-90 · RESERVATION ACQUISITION CONSOLE</p>
+      </div>
+    </div>
+
+    <div class="master-readouts">
+      <div class="meter">
+        <span class="meter-label">SYSTEM TIME · ET</span>
+        <span class="seg seg-md" id="clock">--:--:--</span>
+      </div>
+      <div class="status-stack">
+        <div class="indicator" id="indWatcher">
+          <span class="led led-amber"></span><span class="ind-label">WATCHER</span>
+          <span class="ind-val">—</span>
+        </div>
+        <div class="indicator" id="indLink">
+          <span class="led led-amber"></span><span class="ind-label">DATALINK</span>
+          <span class="ind-val">—</span>
+        </div>
+      </div>
+    </div>
+    <span class="screw tl"></span><span class="screw tr"></span>
+    <span class="screw bl"></span><span class="screw br"></span>
+  </header>
+
+  <!-- ───────────────────────── STATUS GAUGE BANK ───────────────────────── -->
+  <section class="panel gauges" aria-label="System status">
+    <div class="panel-tab">SYS · STATUS</div>
+    <div class="gauge-grid">
+      <div class="gauge">
+        <span class="seg seg-lg" id="gWatches">0</span>
+        <span class="gauge-cap">ACTIVE WATCHES</span>
+      </div>
+      <div class="gauge">
+        <span class="seg seg-lg" id="gArmed">0</span>
+        <span class="gauge-cap">DROPS ARMED</span>
+      </div>
+      <div class="gauge">
+        <span class="seg seg-lg" id="gBookings">0</span>
+        <span class="gauge-cap">CONFIRMED</span>
+      </div>
+      <div class="gauge">
+        <span class="seg seg-md" id="gUptime">--:--</span>
+        <span class="gauge-cap">WATCHER UPTIME</span>
+      </div>
+      <div class="gauge wide">
+        <span class="seg seg-md" id="gLastPoll">--</span>
+        <span class="gauge-cap">LAST POLL</span>
+      </div>
+    </div>
+    <span class="screw tl"></span><span class="screw tr"></span>
+    <span class="screw bl"></span><span class="screw br"></span>
+  </section>
+
+  <!-- ───────────────────────── LIVE FEED / CRT ───────────────────────── -->
+  <section class="panel feed" aria-label="Watcher live feed">
+    <div class="panel-tab">LIVE FEED · TELEMETRY</div>
+    <div class="crt">
+      <div class="crt-screen" id="crtScreen"><pre id="logText">┃ awaiting telemetry…</pre></div>
+      <div class="crt-overlay"></div>
+      <div class="crt-glow"></div>
+    </div>
+    <div class="feed-controls">
+      <div class="toggle-bank">
+        <button class="rocker active" data-channel="out">STDOUT</button>
+        <button class="rocker" data-channel="err">STDERR</button>
+      </div>
+      <label class="toggle-switch">
+        <input type="checkbox" id="autoScroll" checked>
+        <span class="switch-track"><span class="switch-knob"></span></span>
+        <span class="switch-cap">AUTO-SCROLL</span>
+      </label>
+      <div class="feed-meta"><span class="led led-green pulse"></span><span id="feedMeta">—</span></div>
+    </div>
+    <span class="screw tl"></span><span class="screw tr"></span>
+    <span class="screw bl"></span><span class="screw br"></span>
+  </section>
+
+  <!-- ───────────────────────── WATCH ARRAY ───────────────────────── -->
+  <section class="panel array" aria-label="Watch array">
+    <div class="panel-tab">WATCH ARRAY · CANCELLATION MONITOR</div>
+    <div class="strip-rail" id="watchArray"></div>
+    <span class="screw tl"></span><span class="screw tr"></span>
+    <span class="screw bl"></span><span class="screw br"></span>
+  </section>
+
+  <!-- ───────────────────────── DROP SEQUENCER ───────────────────────── -->
+  <section class="panel sequencer" aria-label="Drop sequencer">
+    <div class="panel-tab">DROP SEQUENCER · TIMED ACQUISITION</div>
+    <div class="seq-list" id="dropList"></div>
+    <span class="screw tl"></span><span class="screw tr"></span>
+    <span class="screw bl"></span><span class="screw br"></span>
+  </section>
+
+  <!-- ───────────────────────── BOOKING LOG ───────────────────────── -->
+  <section class="panel bookings" aria-label="Confirmed bookings">
+    <div class="panel-tab">CONFIRMATION LOG · SECURED</div>
+    <div class="ticket-feed" id="bookingList"></div>
+    <span class="screw tl"></span><span class="screw tr"></span>
+    <span class="screw bl"></span><span class="screw br"></span>
+  </section>
+
+  <footer class="console-foot">
+    <span>RESSNIPER CONTROL CENTER</span>
+    <span class="dot">●</span>
+    <span id="footRefresh">SYNC —</span>
+    <span class="dot">●</span>
+    <span>LAN-ONLY · READ MONITOR</span>
+  </footer>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
