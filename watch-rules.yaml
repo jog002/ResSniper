@@ -6,7 +6,7 @@ defaults:
 restaurants:
   4-charles-prime-rib:
     venue_id: 834
-    auto_book: true
+    auto_book: false
     notify: true
     party_size: 2
     accept_any_time: true
