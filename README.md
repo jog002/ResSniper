@@ -107,6 +107,76 @@ python manage.py add-watch <slug>
 python manage.py remove-watch <slug>
 ```
 
+## Control Center dashboard
+
+A read-only "90s mission-control console" web UI for monitoring everything at a
+glance: watcher status, the live log feed (CRT-style), the active watch array,
+scheduled drops with live countdowns, and the confirmation log. It only reads
+the same files the CLI uses — it never exposes `credentials.yaml` and redacts
+booking tokens.
+
+### Run it
+
+```bash
+pip install -r requirements.txt        # adds flask
+python dashboard.py                    # serves on 0.0.0.0:8787 (all interfaces)
+# or pick a port:  python dashboard.py --port 9000
+```
+
+Open `http://localhost:8787` on the Mac mini itself, or from any device on your
+network at `http://<mac-mini-ip>:8787`.
+
+### Access it from other devices on your LAN
+
+1. Find the Mac mini's LAN IP:
+   ```bash
+   ipconfig getifaddr en0      # Wi-Fi
+   ipconfig getifaddr en1      # or wired Ethernet
+   ```
+   Say it's `192.168.1.50` — the dashboard is then at `http://192.168.1.50:8787`.
+
+2. (Optional but recommended) give the mini a static/reserved IP in your router's
+   DHCP settings, or use its Bonjour name instead: `http://<hostname>.local:8787`
+   (find the hostname with `scutil --get LocalHostName`).
+
+3. If the macOS Application Firewall is on (System Settings → Network → Firewall),
+   the first launch will prompt to allow incoming connections for `python` —
+   click **Allow**. If you don't get the prompt:
+   ```bash
+   # Allow the venv python through the firewall
+   sudo /usr/libexec/ApplicationFirewall/socketfilterfw --add /Users/Mini/Projects/ResSniper/.venv/bin/python
+   sudo /usr/libexec/ApplicationFirewall/socketfilterfw --unblock /Users/Mini/Projects/ResSniper/.venv/bin/python
+   ```
+
+This binds to the local network only. Don't port-forward 8787 to the public
+internet — the dashboard has no authentication. To reach it while away, use a
+VPN/Tailscale into your home network instead.
+
+### Run it as a background service (launchd)
+
+So the dashboard starts on boot and restarts if it crashes, alongside the watcher:
+
+```bash
+mkdir -p logs
+
+# Edit launchd/com.oscargiller.ressniper-dashboard.plist first and update the two
+# /Users/Mini/Projects/ResSniper paths (ProgramArguments + WorkingDirectory) and
+# the log paths to match your install.
+
+cp launchd/com.oscargiller.ressniper-dashboard.plist ~/Library/LaunchAgents/
+launchctl load ~/Library/LaunchAgents/com.oscargiller.ressniper-dashboard.plist
+
+# Verify + watch logs
+launchctl list | grep ressniper-dashboard      # exit code 0 = running
+tail -f logs/dashboard.log
+```
+
+Stop / restart:
+```bash
+launchctl unload ~/Library/LaunchAgents/com.oscargiller.ressniper-dashboard.plist
+launchctl load   ~/Library/LaunchAgents/com.oscargiller.ressniper-dashboard.plist
+```
+
 ## Rate limits
 
 Sustained rate is kept under 1 req/sec across all restaurants. On 429 or CAPTCHA: 10-min backoff. Two backoffs → 1-hour backoff. Three backoffs in 2 hours → watcher stops and notifies. Adjust `poll_interval_sec` in `watch-rules.yaml` if you're hitting limits frequently.
@@ -119,8 +189,10 @@ watch-rules.yaml          # restaurants + booking rules
 scheduled-drops.yaml      # known drop times
 state/seen.json           # dedup cache (24h TTL)
 state/booked.json         # booking log (append-only)
-logs/                     # watcher stdout/stderr (launchd)
-launchd/                  # macOS LaunchAgent plist
+logs/                     # watcher + dashboard stdout/stderr (launchd)
+launchd/                  # macOS LaunchAgent plists (watcher + dashboard)
+dashboard.py              # Control Center web server (Flask, read-only API + SPA)
+dashboard/                # console UI (index.html, style.css, app.js)
 lib/
   provider_base.py        # Slot dataclass + ReservationProvider protocol
   providers.py            # provider factory + venue/provider resolution
