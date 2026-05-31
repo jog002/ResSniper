@@ -33,15 +33,36 @@ python watcher.py
 
 # 7. Deploy via launchd (Mac mini)
 mkdir -p logs
-# Edit launchd/com.oscargiller.resy-sniper.plist — update paths to match your install location
+
+# Before copying, open launchd/com.oscargiller.resy-sniper.plist and update the
+# three paths that contain /Users/oscar/Projects/ResSniper to match your actual
+# install location and username:
+#   ProgramArguments[0]  — path to .venv/bin/python
+#   WorkingDirectory     — path to the repo root
+#   StandardOutPath      — path to logs/watcher.log
+#   StandardErrorPath    — path to logs/watcher.err
+#
+# Also confirm the python path is correct:
+which python  # should point to your .venv/bin/python
+
 cp launchd/com.oscargiller.resy-sniper.plist ~/Library/LaunchAgents/
 launchctl load ~/Library/LaunchAgents/com.oscargiller.resy-sniper.plist
+
+# Verify it loaded and is running:
+launchctl list | grep resy
 ```
 
 To stop/start/restart:
 ```bash
 launchctl unload ~/Library/LaunchAgents/com.oscargiller.resy-sniper.plist
 launchctl load   ~/Library/LaunchAgents/com.oscargiller.resy-sniper.plist
+```
+
+To check if it's running and see recent output:
+```bash
+launchctl list | grep resy        # exit code 0 = running
+tail -f logs/watcher.log          # live stdout
+tail -f logs/watcher.err          # live stderr/errors
 ```
 
 ## Getting your auth token manually

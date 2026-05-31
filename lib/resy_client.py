@@ -46,7 +46,9 @@ class ResyClient:
         if r.status_code == 419:
             raise AuthExpiredError(f"Auth expired: {r.text[:200]}")
         if r.status_code == 429:
-            raise RateLimitedError(f"Rate limited: {r.text[:200]}")
+            raise RateLimitedError(f"Rate limited (429): {r.text[:200]}")
+        if r.status_code == 500 and len(r.content) == 0:
+            raise RateLimitedError("Rate limited (500 empty body — likely Imperva block)")
         if "captcha" in r.text.lower()[:500]:
             raise CaptchaError("Captcha challenge detected")
         r.raise_for_status()
@@ -86,17 +88,14 @@ class ResyClient:
 
     def details(self, slot: Slot) -> str:
         """Fetch book_token for a slot. Returns the book_token string."""
-        body = urlencode(
-            {
+        r = self.session.post(
+            f"{API_BASE}/3/details",
+            json={
                 "config_id": slot.booking_token,
                 "day": slot.day,
                 "party_size": slot.party_size,
-            }
-        )
-        r = self.session.post(
-            f"{API_BASE}/3/details",
-            data=body,
-            headers=self._headers("application/x-www-form-urlencoded"),
+            },
+            headers=self._headers("application/json"),
             timeout=10,
         )
         self._check(r)

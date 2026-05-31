@@ -2,6 +2,7 @@
 """Cancellation watching daemon. Runs continuously, polls watched restaurants,
 fires snipe.py as a subprocess when a matching slot is found."""
 
+import argparse
 import json
 import os
 import random
@@ -75,7 +76,7 @@ def current_interval(rule):
     return rule.get("poll_interval_sec", 60)
 
 
-def check_restaurant(client, slug, rule, seen, sweep_offset, venue_key):
+def check_restaurant(client, slug, rule, seen, sweep_offset, venue_key, verbose=False):
     matches = []
     for day in dates_in_window(rule, sweep_offset, DATES_PER_SWEEP):
         try:
@@ -85,6 +86,8 @@ def check_restaurant(client, slug, rule, seen, sweep_offset, venue_key):
         except Exception as e:
             print(f"[{slug}] {day}: {e}", flush=True)
             continue
+        if verbose:
+            print(f"[{slug}] {day} → 200 OK, {len(slots)} slot(s)", flush=True)
         time.sleep(0.4 + random.random() * 0.3)
         for slot in slots:
             key = f"slot:{slug}:{day}:{slot.time}"
@@ -99,6 +102,10 @@ def check_restaurant(client, slug, rule, seen, sweep_offset, venue_key):
 
 
 def main():
+    parser = argparse.ArgumentParser(description="ResSniper watcher daemon")
+    parser.add_argument("-v", "--verbose", action="store_true", help="Print each poll result to stdout")
+    args = parser.parse_args()
+
     with open("watch-rules.yaml") as f:
         config = yaml.safe_load(f)
 
@@ -149,7 +156,7 @@ def main():
 
             try:
                 matches = check_restaurant(
-                    client, slug, rule, seen, sweep_offsets[slug], venue_key
+                    client, slug, rule, seen, sweep_offsets[slug], venue_key, verbose=args.verbose
                 )
             except AuthExpiredError:
                 notify("Auth expired", "Run: python refresh_auth.py", level="error")
