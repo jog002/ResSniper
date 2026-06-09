@@ -70,3 +70,13 @@ export interface ResyLookup {
 export function lookupResy(url: string): Promise<ResyLookup> {
   return send<ResyLookup>('/api/lookup/resy', 'POST', { url })
 }
+
+// Global soft-idle toggle for the whole watcher (top-level paused flag).
+export function setWatcherPaused(paused: boolean): Promise<{ paused: boolean }> {
+  return send<{ paused: boolean }>('/api/watcher/pause', 'POST', { paused })
+}
+
+// Rewrite managed crontab lines from scheduled-drops.yaml (arm/sync drops).
+export function reconcileCron(): Promise<{ armed: string[] }> {
+  return send<{ armed: string[] }>('/api/cron/reconcile', 'POST')
+}

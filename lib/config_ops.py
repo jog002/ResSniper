@@ -10,11 +10,17 @@ rejected for it). This keeps the module ready for SevenRooms without special-
 casing it elsewhere.
 """
 
+import io
 import os
 import re
 import tempfile
 
-import yaml
+from ruamel.yaml import YAML
+
+# Round-trip parser: preserves comments, key order and quoting style so that
+# UI/CLI edits don't reformat the operator's hand-tuned watch-rules.yaml.
+_yaml = YAML()
+_yaml.preserve_quotes = True
 
 _LIB_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.dirname(_LIB_DIR)
@@ -70,16 +76,20 @@ def load_rules(path=WATCH_RULES) -> dict:
     if not os.path.exists(path):
         return {}
     with open(path) as f:
-        return yaml.safe_load(f) or {}
+        return _yaml.load(f) or {}
 
 
 def save_rules(rules: dict, path=WATCH_RULES) -> None:
-    """Atomically write the rules back to disk."""
+    """Atomically write the rules back to disk, preserving comments/order."""
     directory = os.path.dirname(path) or "."
+    # ruamel dumps to a stream; render to a buffer first so the temp file only
+    # ever holds a complete document.
+    buf = io.StringIO()
+    _yaml.dump(rules, buf)
     fd, tmp = tempfile.mkstemp(dir=directory, suffix=".tmp")
     try:
         with os.fdopen(fd, "w") as f:
-            yaml.dump(rules, f, default_flow_style=False, sort_keys=False)
+            f.write(buf.getvalue())
         os.replace(tmp, path)
     except BaseException:
         if os.path.exists(tmp):
@@ -271,3 +281,17 @@ def remove_watch(slug: str, path=WATCH_RULES) -> None:
 def set_auto_book(slug: str, value: bool, path=WATCH_RULES) -> dict:
     """Convenience wrapper for pause/resume."""
     return update_watch(slug, {"auto_book": value}, path)
+
+
+def set_global_paused(value, path=WATCH_RULES) -> bool:
+    """Toggle the top-level `paused` flag for the whole watcher (soft-idle).
+
+    This is a file-level sibling of `defaults`/`restaurants`, distinct from the
+    per-watch `paused` field. The running watcher hot-reloads this and stops
+    polling while it's true, without exiting.
+    """
+    paused = _coerce_bool(value, "paused")
+    rules = load_rules(path)
+    rules["paused"] = paused
+    save_rules(rules, path)
+    return paused

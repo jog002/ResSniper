@@ -29,6 +29,7 @@ from datetime import datetime, timedelta
 import yaml
 from flask import Flask, Response, jsonify, request, send_from_directory
 
+import update_cron
 from lib import config_ops, lookups
 from lib.notifier import notify
 
@@ -283,6 +284,7 @@ def api_state():
             "watcher_running": running,
             "watcher_pid": pid,
             "watcher_uptime_sec": uptime,
+            "paused": bool(config.get("paused", False)),
             "last_poll": last_poll_global,
             "watch_count": len(watches),
             "scheduled_count": len(scheduled),
@@ -370,6 +372,22 @@ def api_lookup_resy():
     body = _json_body()
     result = lookups.resy_venue_id(body.get("url", ""))
     return jsonify({"ok": True, **result})
+
+
+@app.route("/api/watcher/pause", methods=["POST"])
+def api_watcher_pause():
+    """Global soft-idle toggle. The running watcher hot-reloads this flag and
+    stops polling while paused, without exiting."""
+    body = _json_body()
+    paused = config_ops.set_global_paused(body.get("paused"))
+    return jsonify({"ok": True, "paused": paused})
+
+
+@app.route("/api/cron/reconcile", methods=["POST"])
+def api_cron_reconcile():
+    """Rewrite managed crontab lines from scheduled-drops.yaml (arm drops)."""
+    armed = update_cron.reconcile_cron()
+    return jsonify({"ok": True, "armed": armed})
 
 
 # --------------------------------------------------------------------------- #

@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import type { Watch } from '../types'
-import { testNotify } from '../api'
+import type { Status, Watch } from '../types'
+import { setWatcherPaused, testNotify } from '../api'
 import { Screws } from './Screws'
 import { WatchForm } from './WatchForm'
 
@@ -10,12 +10,15 @@ interface Props {
   // 'new', a Watch to edit, or null when the form is closed.
   editing: 'new' | Watch | null
   setEditing: (v: 'new' | Watch | null) => void
+  status: Status | null
   onMutate: () => void
   pushToast: Toast
 }
 
-export function ControlDeck({ editing, setEditing, onMutate, pushToast }: Props) {
+export function ControlDeck({ editing, setEditing, status, onMutate, pushToast }: Props) {
   const [notifyBusy, setNotifyBusy] = useState(false)
+  const [pauseBusy, setPauseBusy] = useState(false)
+  const paused = status?.paused ?? false
 
   async function fireTestNotify() {
     setNotifyBusy(true)
@@ -26,6 +29,19 @@ export function ControlDeck({ editing, setEditing, onMutate, pushToast }: Props)
       pushToast(String((e as Error).message), 'err')
     } finally {
       setNotifyBusy(false)
+    }
+  }
+
+  async function toggleGlobalPause() {
+    setPauseBusy(true)
+    try {
+      await setWatcherPaused(!paused)
+      pushToast(paused ? 'Watcher resumed.' : 'Watcher paused (soft-idle).', 'ok')
+      onMutate()
+    } catch (e) {
+      pushToast(String((e as Error).message), 'err')
+    } finally {
+      setPauseBusy(false)
     }
   }
 
@@ -43,7 +59,16 @@ export function ControlDeck({ editing, setEditing, onMutate, pushToast }: Props)
         <button className="btn" onClick={fireTestNotify} disabled={notifyBusy}>
           TEST NOTIFY
         </button>
-        <span className="control-note spacer">RESY · LAN CONTROL</span>
+        <button
+          className={paused ? 'btn btn-primary' : 'btn btn-danger'}
+          onClick={toggleGlobalPause}
+          disabled={pauseBusy}
+        >
+          {paused ? 'RESUME WATCHER' : 'PAUSE WATCHER'}
+        </button>
+        <span className="control-note spacer">
+          {paused ? 'PAUSED · SOFT-IDLE' : 'RESY · LAN CONTROL'}
+        </span>
       </div>
 
       {editing !== null && (

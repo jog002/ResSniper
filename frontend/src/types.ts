@@ -6,6 +6,7 @@ export interface Status {
   watcher_running: boolean
   watcher_pid: number | null
   watcher_uptime_sec: number | null
+  paused: boolean
   last_poll: number | null
   watch_count: number
   scheduled_count: number

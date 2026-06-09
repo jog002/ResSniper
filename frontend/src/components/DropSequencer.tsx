@@ -1,6 +1,10 @@
+import { useState } from 'react'
 import type { ScheduledDrop } from '../types'
 import { fmtCountdown, nice } from '../format'
+import { reconcileCron } from '../api'
 import { Screws } from './Screws'
+
+type Toast = (msg: string, kind: 'ok' | 'err') => void
 
 function Row({ d }: { d: ScheduledDrop }) {
   const cd = d.next_drop_ts
@@ -27,7 +31,28 @@ function Row({ d }: { d: ScheduledDrop }) {
   )
 }
 
-export function DropSequencer({ drops }: { drops: ScheduledDrop[] }) {
+interface Props {
+  drops: ScheduledDrop[]
+  onMutate: () => void
+  pushToast: Toast
+}
+
+export function DropSequencer({ drops, onMutate, pushToast }: Props) {
+  const [syncing, setSyncing] = useState(false)
+
+  async function syncCron() {
+    setSyncing(true)
+    try {
+      const { armed } = await reconcileCron()
+      pushToast(`Cron synced — ${armed.length} drop(s) armed.`, 'ok')
+      onMutate()
+    } catch (e) {
+      pushToast(String((e as Error).message), 'err')
+    } finally {
+      setSyncing(false)
+    }
+  }
+
   return (
     <section className="panel sequencer" aria-label="Drop sequencer">
       <div className="panel-tab">DROP SEQUENCER · TIMED ACQUISITION</div>
@@ -37,6 +62,12 @@ export function DropSequencer({ drops }: { drops: ScheduledDrop[] }) {
         ) : (
           drops.map((d) => <Row key={d.slug} d={d} />)
         )}
+      </div>
+      <div className="control-bar">
+        <button className="btn btn-sm" onClick={syncCron} disabled={syncing}>
+          SYNC CRON
+        </button>
+        <span className="control-note spacer">ARM SEQUENCED DROPS</span>
       </div>
       <Screws />
     </section>

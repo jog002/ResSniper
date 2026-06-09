@@ -17,8 +17,17 @@ from lib.providers import get_poll_client, resolve_venue_key, resolve_provider
 from lib.notifier import notify
 
 STATE_FILE = "state/seen.json"
+RULES_PATH = "watch-rules.yaml"
 DATES_PER_SWEEP = 7
 TICK_INTERVAL = 5  # outer loop tick in seconds
+
+
+def load_config(path=RULES_PATH):
+    """Read watch-rules.yaml. Returns (config, mtime). Reads stay safe_load;
+    only config_ops (the writer) needs ruamel to preserve comments."""
+    with open(path) as f:
+        config = yaml.safe_load(f) or {}
+    return config, os.path.getmtime(path)
 
 
 def load_state():
@@ -106,12 +115,12 @@ def main():
     parser.add_argument("-v", "--verbose", action="store_true", help="Print each poll result to stdout")
     args = parser.parse_args()
 
-    with open("watch-rules.yaml") as f:
-        config = yaml.safe_load(f)
+    config, loaded_mtime = load_config()
 
     restaurants = config["restaurants"]
     defaults = config.get("defaults", {})
     sweep_offsets = {slug: 0 for slug in restaurants}
+    was_paused = False
     backoff_until = 0
     rl_start = None   # timestamp of first 429 in the current episode
     rl_count = 0      # number of 429 hits in the current episode
@@ -135,6 +144,37 @@ def main():
 
     while True:
         now = time.time()
+
+        # Hot-reload config when watch-rules.yaml changes on disk, so UI/CLI
+        # edits reach the live daemon without a restart. Writes are atomic
+        # (temp + os.replace), so a torn read is unlikely; guard anyway and
+        # keep the old config if the file is mid-write or invalid.
+        try:
+            if os.path.getmtime(RULES_PATH) > loaded_mtime:
+                config, loaded_mtime = load_config()
+                restaurants = config["restaurants"]
+                defaults = config.get("defaults", {})
+                sweep_offsets = {
+                    slug: sweep_offsets.get(slug, 0) for slug in restaurants
+                }
+                notify(
+                    "Config reloaded",
+                    f"Now watching {len(restaurants)}: {', '.join(restaurants)}",
+                )
+        except (OSError, yaml.YAMLError, KeyError) as e:
+            notify("Config reload failed — keeping previous", str(e), level="warn")
+            loaded_mtime = time.time()  # don't retry the same bad file every tick
+
+        # Global soft-idle: stay alive but stop polling/booking while paused.
+        if config.get("paused"):
+            if not was_paused:
+                notify("Watcher paused", "Polling halted. Resume from the console.", level="warn")
+                was_paused = True
+            time.sleep(TICK_INTERVAL)
+            continue
+        if was_paused:
+            notify("Watcher resumed", "Polling restarted.", level="info")
+            was_paused = False
 
         if now < backoff_until:
             time.sleep(TICK_INTERVAL)

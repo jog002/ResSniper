@@ -142,6 +142,7 @@ export default function App() {
         <ControlDeck
           editing={editing}
           setEditing={setEditing}
+          status={state?.status ?? null}
           onMutate={refresh}
           pushToast={pushToast}
         />
@@ -155,7 +156,11 @@ export default function App() {
           onAutoScroll={setAutoScroll}
         />
         <WatchArray watches={state?.watches ?? []} actions={actions} />
-        <DropSequencer drops={state?.scheduled ?? []} />
+        <DropSequencer
+          drops={state?.scheduled ?? []}
+          onMutate={refresh}
+          pushToast={pushToast}
+        />
         <BookingLog bookings={state?.bookings ?? []} />
         <footer className="console-foot">
           <span>RESSNIPER CONTROL CENTER</span>
