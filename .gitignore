@@ -8,3 +8,7 @@ __pycache__/
 *.pyo
 .DS_Store
 .claude/
+
+# Frontend (Vite + React)
+frontend/node_modules/
+dashboard/dist/

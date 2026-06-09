@@ -32,6 +32,11 @@ class RateLimitedError(ProviderError):
     pass
 
 
+class WafBlockError(ProviderError):
+    """Hard block from WAF/CDN (e.g. Imperva 500 empty body). Won't recover without IP change."""
+    pass
+
+
 class BookingNotImplementedError(ProviderError):
     pass
 

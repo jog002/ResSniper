@@ -25,6 +25,7 @@ import sys
 import time
 import yaml
 
+from lib import config_ops, lookups
 from lib.auth import load_provider_credentials
 from lib.notifier import notify
 from lib.providers import get_book_client, resolve_provider, resolve_venue_key
@@ -73,25 +74,15 @@ def cmd_list_watches(_args):
 
 
 def cmd_add_watch(args):
-    rules = load_rules()
     slug = args.slug
-    if slug in rules.get("restaurants", {}):
-        print(f"'{slug}' already exists in watch-rules.yaml. Edit it directly or remove first.")
-        sys.exit(1)
-
     provider = input("provider [resy/sevenrooms] (default: resy): ").strip().lower() or "resy"
-    if provider not in ("resy", "sevenrooms"):
-        print(f"Unknown provider '{provider}'. Must be 'resy' or 'sevenrooms'.")
-        sys.exit(1)
 
     if provider == "resy":
-        venue_key_label = "venue_id (numeric)"
-        venue_key_field = "venue_id"
+        venue_label, venue_field = "venue_id (numeric)", "venue_id"
     else:
-        venue_key_label = "venue_key (URL slug, e.g. lebernardindining)"
-        venue_key_field = "venue_key"
+        venue_label, venue_field = "venue_key (URL slug, e.g. lebernardindining)", "venue_key"
 
-    venue_key_raw = input(f"{venue_key_label} for {slug}: ").strip()
+    venue_raw = input(f"{venue_label} for {slug}: ").strip()
     party_size = input("party_size [2]: ").strip() or "2"
     auto_book = input("auto_book? [y/N]: ").strip().lower() == "y"
 
@@ -99,71 +90,58 @@ def cmd_add_watch(args):
         print("Note: SevenRooms booking is not yet implemented. Setting auto_book: false.")
         auto_book = False
 
-    accept_any = False
-    preferred = []
-    if auto_book:
-        accept_any = input("accept any time? [y/N]: ").strip().lower() == "y"
-        if not accept_any:
-            raw = input("preferred_times (comma-separated HH:MM, e.g. 19:00,19:30): ")
-            preferred = [t.strip() for t in raw.split(",") if t.strip()]
-    poll = input("poll_interval_sec [60]: ").strip() or "60"
-
-    entry: dict = {
+    params: dict = {
+        "provider": provider,
+        venue_field: venue_raw,
+        "party_size": party_size,
         "auto_book": auto_book,
-        "party_size": int(party_size),
-        "poll_interval_sec": int(poll),
+        "poll_interval_sec": input("poll_interval_sec [60]: ").strip() or "60",
     }
-    if provider != rules.get("defaults", {}).get("provider", "resy"):
-        entry["provider"] = provider
-    if provider == "resy":
-        entry[venue_key_field] = int(venue_key_raw)
-    else:
-        entry[venue_key_field] = venue_key_raw
-    if accept_any:
-        entry["accept_any_time"] = True
-    elif preferred:
-        entry["preferred_times"] = preferred
+    if auto_book:
+        if input("accept any time? [y/N]: ").strip().lower() == "y":
+            params["accept_any_time"] = True
+        else:
+            raw = input("preferred_times (comma-separated HH:MM, e.g. 19:00,19:30): ")
+            params["preferred_times"] = [t.strip() for t in raw.split(",") if t.strip()]
 
-    rules.setdefault("restaurants", {})[slug] = entry
-    save_rules(rules)
+    try:
+        config_ops.add_watch(slug, params)
+    except config_ops.ConfigError as e:
+        print(e)
+        sys.exit(1)
     print(f"Added '{slug}' ({provider}) to watch-rules.yaml")
 
 
 def cmd_remove_watch(args):
-    rules = load_rules()
     slug = args.slug
-    if slug not in rules.get("restaurants", {}):
-        print(f"'{slug}' not found")
-        sys.exit(1)
     confirm = input(f"Remove '{slug}'? [y/N]: ").strip().lower()
     if confirm != "y":
         print("Aborted.")
         return
-    del rules["restaurants"][slug]
-    save_rules(rules)
+    try:
+        config_ops.remove_watch(slug)
+    except config_ops.ConfigError as e:
+        print(e)
+        sys.exit(1)
     print(f"Removed '{slug}'")
 
 
 def cmd_pause(args):
-    rules = load_rules()
-    slug = args.slug
-    if slug not in rules.get("restaurants", {}):
-        print(f"'{slug}' not found")
+    try:
+        config_ops.set_auto_book(args.slug, False)
+    except config_ops.ConfigError as e:
+        print(e)
         sys.exit(1)
-    rules["restaurants"][slug]["auto_book"] = False
-    save_rules(rules)
-    print(f"'{slug}' paused (auto_book: false). Watcher will only notify.")
+    print(f"'{args.slug}' paused (auto_book: false). Watcher will only notify.")
 
 
 def cmd_resume(args):
-    rules = load_rules()
-    slug = args.slug
-    if slug not in rules.get("restaurants", {}):
-        print(f"'{slug}' not found")
+    try:
+        config_ops.set_auto_book(args.slug, True)
+    except config_ops.ConfigError as e:
+        print(e)
         sys.exit(1)
-    rules["restaurants"][slug]["auto_book"] = True
-    save_rules(rules)
-    print(f"'{slug}' resumed (auto_book: true).")
+    print(f"'{args.slug}' resumed (auto_book: true).")
 
 
 def cmd_list_bookings(args):
@@ -272,60 +250,22 @@ def cmd_status(_args):
 
 
 def cmd_lookup_venue(args):
-    import re
-    import urllib.request
+    try:
+        result = lookups.resy_venue_id(args.resy_url)
+    except lookups.LookupError as e:
+        print(e)
+        sys.exit(1)
 
-    url = args.resy_url
-    # Normalize to HTML page URL
-    if not url.startswith("http"):
-        url = "https://resy.com/cities/" + url
-
-    print(f"Fetching {url} ...")
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": (
-                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-                "AppleWebKit/605.1.15"
-            )
-        },
-    )
-    with urllib.request.urlopen(req, timeout=10) as resp:
-        html = resp.read().decode("utf-8", errors="replace")
-
-    # Try __NEXT_DATA__ JSON blob first
-    m = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', html, re.S)
-    if m:
-        try:
-            data = json.loads(m.group(1))
-            # Walk the JSON looking for venue_id or id in venue-related keys
-            raw = json.dumps(data)
-            ids = re.findall(r'"venue_id"\s*:\s*(\d+)', raw)
-            if ids:
-                print(f"venue_id: {ids[0]}")
-                return
-            # fallback: look for id in venue objects
-            ids = re.findall(r'"id"\s*:\s*(\d+)', raw)
-            if ids:
-                print(f"Possible venue ids (first 5): {ids[:5]}")
-                return
-        except Exception:
-            pass
-
-    # Fallback: search raw HTML
-    patterns = [
-        r'venue_id["\s:=]+(\d+)',
-        r'/venues/(\d+)/',
-        r'"id"\s*:\s*(\d+)',
-    ]
-    for pat in patterns:
-        ids = re.findall(pat, html)
-        if ids:
-            print(f"Possible venue_id (pattern '{pat}'): {ids[0]}")
-            print(f"  Other candidates: {ids[1:6]}")
-            return
-
-    print("Could not extract venue_id from page. Try opening the restaurant page in a browser with DevTools > Network and looking for /4/find?venue_id=...")
+    if result["venue_id"]:
+        print(f"venue_id: {result['venue_id']}")
+        others = [c for c in result["candidates"] if c != result["venue_id"]]
+        if others:
+            print(f"  Other candidates: {others}")
+    else:
+        print(
+            "Could not extract venue_id from page. Try opening the restaurant page "
+            "in a browser with DevTools > Network and looking for /4/find?venue_id=..."
+        )
 
 
 def cmd_lookup_payment_id(_args):
