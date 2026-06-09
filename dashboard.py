@@ -29,10 +29,17 @@ from datetime import datetime, timedelta
 import yaml
 from flask import Flask, Response, jsonify, request, send_from_directory
 
+from lib import config_ops, lookups
+from lib.notifier import notify
+
 # Resolve everything relative to this file so the working directory doesn't
 # matter (launchd / cron may invoke us from elsewhere).
 ROOT = os.path.dirname(os.path.abspath(__file__))
-WEB_DIR = os.path.join(ROOT, "dashboard")
+# Prefer the built React SPA (dashboard/dist). Fall back to the legacy static
+# dashboard if the frontend hasn't been built yet.
+_DIST_DIR = os.path.join(ROOT, "dashboard", "dist")
+_LEGACY_DIR = os.path.join(ROOT, "dashboard")
+WEB_DIR = _DIST_DIR if os.path.exists(os.path.join(_DIST_DIR, "index.html")) else _LEGACY_DIR
 
 WATCH_RULES = os.path.join(ROOT, "watch-rules.yaml")
 SCHEDULED_DROPS = os.path.join(ROOT, "scheduled-drops.yaml")
@@ -303,6 +310,66 @@ def api_logs():
         "path": os.path.relpath(path, ROOT),
         "lines": content,
     })
+
+
+# --------------------------------------------------------------------------- #
+#  Write API (Tier 1)
+# --------------------------------------------------------------------------- #
+@app.errorhandler(config_ops.ConfigError)
+def _handle_config_error(e):
+    code = 400
+    if isinstance(e, config_ops.NotFoundError):
+        code = 404
+    elif isinstance(e, config_ops.ConflictError):
+        code = 409
+    return jsonify({"ok": False, "error": str(e)}), code
+
+
+@app.errorhandler(lookups.LookupError)
+def _handle_lookup_error(e):
+    return jsonify({"ok": False, "error": str(e)}), 502
+
+
+def _json_body() -> dict:
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        raise config_ops.ValidationError("Request body must be a JSON object.")
+    return data
+
+
+@app.route("/api/watches", methods=["POST"])
+def api_add_watch():
+    body = _json_body()
+    slug = body.get("slug")
+    params = {k: v for k, v in body.items() if k != "slug"}
+    entry = config_ops.add_watch(slug, params)
+    return jsonify({"ok": True, "slug": slug, "watch": entry}), 201
+
+
+@app.route("/api/watches/<slug>", methods=["PATCH"])
+def api_update_watch(slug):
+    body = _json_body()
+    entry = config_ops.update_watch(slug, body)
+    return jsonify({"ok": True, "slug": slug, "watch": entry})
+
+
+@app.route("/api/watches/<slug>", methods=["DELETE"])
+def api_remove_watch(slug):
+    config_ops.remove_watch(slug)
+    return jsonify({"ok": True, "slug": slug})
+
+
+@app.route("/api/notify/test", methods=["POST"])
+def api_test_notify():
+    notify("Test notification", "ResSniper notifications are working.", level="success")
+    return jsonify({"ok": True})
+
+
+@app.route("/api/lookup/resy", methods=["POST"])
+def api_lookup_resy():
+    body = _json_body()
+    result = lookups.resy_venue_id(body.get("url", ""))
+    return jsonify({"ok": True, **result})
 
 
 # --------------------------------------------------------------------------- #

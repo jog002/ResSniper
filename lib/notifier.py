@@ -54,11 +54,12 @@ def _send_ntfy(title, message, level):
         import requests
         requests.post(
             url,
-            data=message.encode(),
+            data=message.encode("utf-8"),
             headers={
-                "Title": title,
+                "Title": title.encode("ascii", errors="replace").decode("ascii"),
                 "Priority": NTFY_PRIORITY.get(level, "3"),
                 "Tags": NTFY_TAGS.get(level, "bell"),
+                "Content-Type": "text/plain; charset=utf-8",
             },
             timeout=5,
         )

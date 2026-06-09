@@ -12,7 +12,7 @@ import time
 import yaml
 from datetime import datetime, timedelta
 
-from lib.provider_base import AuthExpiredError, CaptchaError, RateLimitedError
+from lib.provider_base import AuthExpiredError, CaptchaError, RateLimitedError, WafBlockError
 from lib.providers import get_poll_client, resolve_venue_key, resolve_provider
 from lib.notifier import notify
 
@@ -81,7 +81,7 @@ def check_restaurant(client, slug, rule, seen, sweep_offset, venue_key, verbose=
     for day in dates_in_window(rule, sweep_offset, DATES_PER_SWEEP):
         try:
             slots = client.find(venue_key, day, rule.get("party_size", 2))
-        except (AuthExpiredError, RateLimitedError, CaptchaError):
+        except (AuthExpiredError, RateLimitedError, CaptchaError, WafBlockError):
             raise
         except Exception as e:
             print(f"[{slug}] {day}: {e}", flush=True)
@@ -113,8 +113,12 @@ def main():
     defaults = config.get("defaults", {})
     sweep_offsets = {slug: 0 for slug in restaurants}
     backoff_until = 0
-    backoff_count = 0
-    backoff_window_start = time.time()
+    rl_start = None   # timestamp of first 429 in the current episode
+    rl_count = 0      # number of 429 hits in the current episode
+
+    RL_DELAYS = [30 * 60, 60 * 60, 2 * 3600, 3 * 3600]  # 30m, 1h, 2h, 3h
+    RL_REPEAT_DELAY = 6 * 3600                            # 6h for every hit after that
+    RL_GIVE_UP = 36 * 3600                                # exit if still 429 after 36h
 
     # One poll client per distinct provider
     poll_clients: dict = {}
@@ -136,12 +140,8 @@ def main():
             time.sleep(TICK_INTERVAL)
             continue
 
-        # Reset backoff counter if window has passed
-        if now - backoff_window_start > 7200:
-            backoff_count = 0
-            backoff_window_start = now
-
         seen = prune_seen(load_state())
+        rate_limited = False
 
         for slug, rule in restaurants.items():
             interval = current_interval(rule)
@@ -161,28 +161,30 @@ def main():
             except AuthExpiredError:
                 notify("Auth expired", "Run: python refresh_auth.py", level="error")
                 save_state(seen)
-                sys.exit(0)  # clean exit; systemd won't restart on exit code 0
-            except (RateLimitedError, CaptchaError) as e:
-                backoff_count += 1
-                if backoff_count >= 3:
+                sys.exit(0)
+            except (WafBlockError, CaptchaError) as e:
+                notify("Watcher stopping — hard block", str(e), level="error")
+                save_state(seen)
+                sys.exit(0)
+            except RateLimitedError as e:
+                ts = time.time()
+                if rl_start is None:
+                    rl_start = ts
+                elapsed = ts - rl_start
+                if elapsed >= RL_GIVE_UP:
                     notify(
-                        "Watcher stopping",
-                        "3 backoffs in 2h. Restart manually after investigating.",
+                        "Watcher stopping — 36h rate limit",
+                        "Still 429 after 36 hours. Restart manually after investigating.",
                         level="error",
                     )
                     save_state(seen)
-                    sys.exit(1)
-                elif backoff_count == 2:
-                    delay = 3600
-                    notify(
-                        "Backing off 1h (2nd backoff)",
-                        str(e),
-                        level="warn",
-                    )
-                else:
-                    delay = 600
-                    notify("Backing off 10min", str(e), level="warn")
-                backoff_until = time.time() + delay
+                    sys.exit(0)
+                delay = RL_DELAYS[rl_count] if rl_count < len(RL_DELAYS) else RL_REPEAT_DELAY
+                rl_count += 1
+                delay_label = f"{delay // 60}min" if delay < 3600 else f"{delay // 3600}h"
+                notify(f"Rate limited — backing off {delay_label} (hit #{rl_count})", str(e), level="warn")
+                backoff_until = ts + delay
+                rate_limited = True
                 save_state(seen)
                 break
 
@@ -209,6 +211,10 @@ def main():
                     )
                 else:
                     notify("Opening found (manual booking)", summary, level="info")
+
+        if not rate_limited and rl_start is not None:
+            rl_start = None
+            rl_count = 0
 
         save_state(seen)
         time.sleep(TICK_INTERVAL)

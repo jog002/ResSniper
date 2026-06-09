@@ -1,0 +1,72 @@
+import type { LogChannel, LogsResponse, StateResponse, Watch } from './types'
+
+export async function fetchState(): Promise<StateResponse> {
+  const r = await fetch('/api/state', { cache: 'no-store' })
+  if (!r.ok) throw new Error(String(r.status))
+  return r.json()
+}
+
+export async function fetchLogs(
+  channel: LogChannel,
+  lines = 300,
+): Promise<LogsResponse> {
+  const r = await fetch(`/api/logs?channel=${channel}&lines=${lines}`, {
+    cache: 'no-store',
+  })
+  if (!r.ok) throw new Error(String(r.status))
+  return r.json()
+}
+
+// ── mutations ────────────────────────────────────────────────────────────────
+// The backend returns {ok: false, error: "..."} with a non-2xx status on
+// failure; surface that message so the console can show what went wrong.
+
+async function send<T = Record<string, unknown>>(
+  url: string,
+  method: 'POST' | 'PATCH' | 'DELETE',
+  body?: unknown,
+): Promise<T> {
+  const r = await fetch(url, {
+    method,
+    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  let data: Record<string, unknown> = {}
+  try {
+    data = await r.json()
+  } catch {
+    // empty/non-JSON body
+  }
+  if (!r.ok || data.ok === false) {
+    throw new Error(typeof data.error === 'string' ? data.error : `HTTP ${r.status}`)
+  }
+  return data as T
+}
+
+export type WatchParams = Record<string, unknown>
+
+export function addWatch(slug: string, params: WatchParams): Promise<{ watch: Watch }> {
+  return send<{ watch: Watch }>('/api/watches', 'POST', { slug, ...params })
+}
+
+export function updateWatch(slug: string, changes: WatchParams): Promise<{ watch: Watch }> {
+  return send<{ watch: Watch }>(`/api/watches/${encodeURIComponent(slug)}`, 'PATCH', changes)
+}
+
+export function removeWatch(slug: string): Promise<void> {
+  return send(`/api/watches/${encodeURIComponent(slug)}`, 'DELETE').then(() => undefined)
+}
+
+export function testNotify(): Promise<void> {
+  return send('/api/notify/test', 'POST').then(() => undefined)
+}
+
+export interface ResyLookup {
+  venue_id: string | null
+  candidates: string[]
+  source: string
+}
+
+export function lookupResy(url: string): Promise<ResyLookup> {
+  return send<ResyLookup>('/api/lookup/resy', 'POST', { url })
+}
