@@ -240,6 +240,13 @@ def api_state():
             "fallback_times": rule.get("fallback_times", []),
             "min_hours_out": rule.get("min_hours_out"),
             "max_days_out": rule.get("max_days_out"),
+            "mode": rule.get("mode", "window"),
+            "days_of_week": rule.get("days_of_week", []),
+            "min_days_out": rule.get("min_days_out"),
+            # str() guards against a hand-edited unquoted date (parsed as a date
+            # object by PyYAML), which would otherwise break jsonify.
+            "target_date": str(rule["target_date"]) if rule.get("target_date") else None,
+            "expired": bool(rule.get("expired", False)),
             "poll_interval_sec": rule.get(
                 "poll_interval_sec", defaults.get("poll_interval_sec", 60)
             ),
@@ -262,6 +269,8 @@ def api_state():
         scheduled.append({
             "slug": slug,
             "provider": rule.get("provider", "resy"),
+            "venue_id": rule.get("venue_id"),
+            "venue_key": rule.get("venue_key"),
             "drop_time_et": rule.get("drop_time_et"),
             "days_in_advance": days_adv,
             "party_size": rule.get("party_size", 2),
@@ -390,6 +399,33 @@ def api_cron_reconcile():
     return jsonify({"ok": True, "armed": armed})
 
 
+# Scheduled-drop CRUD. Each mutation re-arms the crontab so the YAML and the
+# installed cron lines never drift (create == install a cron job).
+@app.route("/api/drops", methods=["POST"])
+def api_add_drop():
+    body = _json_body()
+    slug = body.get("slug")
+    params = {k: v for k, v in body.items() if k != "slug"}
+    entry = config_ops.add_drop(slug, params)
+    armed = update_cron.reconcile_cron()
+    return jsonify({"ok": True, "slug": slug, "drop": entry, "armed": armed}), 201
+
+
+@app.route("/api/drops/<slug>", methods=["PATCH"])
+def api_update_drop(slug):
+    body = _json_body()
+    entry = config_ops.update_drop(slug, body)
+    armed = update_cron.reconcile_cron()
+    return jsonify({"ok": True, "slug": slug, "drop": entry, "armed": armed})
+
+
+@app.route("/api/drops/<slug>", methods=["DELETE"])
+def api_remove_drop(slug):
+    config_ops.remove_drop(slug)
+    armed = update_cron.reconcile_cron()
+    return jsonify({"ok": True, "slug": slug, "armed": armed})
+
+
 # --------------------------------------------------------------------------- #
 #  Static SPA
 # --------------------------------------------------------------------------- #
@@ -405,8 +441,15 @@ def static_files(filename):
 
 @app.after_request
 def _no_cache(resp: Response):
-    # Keep the console showing fresh state.
-    if request.path.startswith("/api/"):
+    # Keep the console showing fresh state. The hashed /assets/ bundles are
+    # content-addressed (safe to cache forever), but the API and the SPA shell
+    # (index.html) must never be cached, or a rebuild's new bundle reference
+    # won't reach the browser.
+    if (
+        request.path.startswith("/api/")
+        or request.path == "/"
+        or request.path.endswith("index.html")
+    ):
         resp.headers["Cache-Control"] = "no-store"
     return resp
 

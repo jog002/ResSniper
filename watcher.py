@@ -12,6 +12,7 @@ import time
 import yaml
 from datetime import datetime, timedelta
 
+from lib import config_ops
 from lib.provider_base import AuthExpiredError, CaptchaError, RateLimitedError, WafBlockError
 from lib.providers import get_poll_client, resolve_venue_key, resolve_provider
 from lib.notifier import notify
@@ -20,6 +21,9 @@ STATE_FILE = "state/seen.json"
 RULES_PATH = "watch-rules.yaml"
 DATES_PER_SWEEP = 7
 TICK_INTERVAL = 5  # outer loop tick in seconds
+
+# weekday name (as stored by config_ops) -> Python date.weekday() index
+WEEKDAY_NUM = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
 
 
 def load_config(path=RULES_PATH):
@@ -54,15 +58,72 @@ def prune_seen(seen):
     }
 
 
-def dates_in_window(rule, offset, count):
+def target_date_obj(rule):
+    """Parse a date-mode watch's target_date to a date, or None."""
+    td = rule.get("target_date")
+    if isinstance(td, str):
+        try:
+            return datetime.strptime(td, "%Y-%m-%d").date()
+        except ValueError:
+            return None
+    return td  # may already be a datetime.date (legacy unquoted YAML)
+
+
+def candidate_dates(rule):
+    """All dates this rule wants to poll right now, given its mode.
+
+    window (default) — every day in the rolling relative window
+                       (min_hours_out .. max_days_out).
+    days_of_week     — only the listed weekdays within min_days_out .. max_days_out.
+    date             — the single target_date, or [] once it has passed.
+    Returns a sorted list of date objects.
+    """
+    mode = rule.get("mode", "window")
+    today = datetime.now().date()
+
+    if mode == "date":
+        d = target_date_obj(rule)
+        if d is None or d < today:
+            return []
+        return [d]
+
+    if mode == "days_of_week":
+        wanted = {WEEKDAY_NUM[d] for d in rule.get("days_of_week", []) if d in WEEKDAY_NUM}
+        if not wanted:
+            return []
+        start = today + timedelta(days=int(rule.get("min_days_out", 0)))
+        end = today + timedelta(days=int(rule.get("max_days_out", 30)))
+        out, d = [], start
+        while d <= end:
+            if d.weekday() in wanted:
+                out.append(d)
+            d += timedelta(days=1)
+        return out
+
+    # window (default): rolling relative window
     now = datetime.now()
     min_d = (now + timedelta(hours=rule.get("min_hours_out", 24))).date()
     max_d = (now + timedelta(days=rule.get("max_days_out", 30))).date()
-    span = max((max_d - min_d).days + 1, 1)
-    out = []
-    for i in range(count):
-        d = min_d + timedelta(days=(offset + i) % span)
-        out.append(d.strftime("%Y-%m-%d"))
+    out, d = [], min_d
+    while d <= max_d:
+        out.append(d)
+        d += timedelta(days=1)
+    return out
+
+
+def dates_for_rule(rule, offset, count):
+    """Pick up to `count` distinct dates from the rule's candidate set, cycling
+    by `offset` so successive sweeps cover a window larger than one batch."""
+    cands = candidate_dates(rule)
+    if not cands:
+        return []
+    span = len(cands)
+    out, seen = [], set()
+    for i in range(min(count, span)):
+        s = cands[(offset + i) % span].strftime("%Y-%m-%d")
+        if s not in seen:
+            seen.add(s)
+            out.append(s)
     return out
 
 
@@ -87,7 +148,7 @@ def current_interval(rule):
 
 def check_restaurant(client, slug, rule, seen, sweep_offset, venue_key, verbose=False):
     matches = []
-    for day in dates_in_window(rule, sweep_offset, DATES_PER_SWEEP):
+    for day in dates_for_rule(rule, sweep_offset, DATES_PER_SWEEP):
         try:
             slots = client.find(venue_key, day, rule.get("party_size", 2))
         except (AuthExpiredError, RateLimitedError, CaptchaError, WafBlockError):
@@ -184,6 +245,27 @@ def main():
         rate_limited = False
 
         for slug, rule in restaurants.items():
+            # A date-mode watch self-cancels once its target date has passed:
+            # mark it expired in the config (disable-in-place) and skip it. The
+            # write is hot-reloaded next tick; the in-memory flag stops a re-fire
+            # before then.
+            if rule.get("mode") == "date" and not rule.get("expired"):
+                td = target_date_obj(rule)
+                if td is not None and td < datetime.now().date():
+                    notify(
+                        "Watch expired",
+                        f"{slug}: target date {rule.get('target_date')} has passed — disabled.",
+                        level="info",
+                    )
+                    try:
+                        config_ops.expire_watch(slug)
+                    except Exception as e:
+                        print(f"[{slug}] could not mark expired: {e}", flush=True)
+                    rule["expired"] = True
+                    continue
+            if rule.get("expired"):
+                continue
+
             interval = current_interval(rule)
             last_key = f"_last:{slug}"
             if seen.get(last_key, 0) > now - interval:

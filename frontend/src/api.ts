@@ -64,6 +64,7 @@ export function testNotify(): Promise<void> {
 export interface ResyLookup {
   venue_id: string | null
   candidates: string[]
+  slug: string | null
   source: string
 }
 
@@ -79,4 +80,20 @@ export function setWatcherPaused(paused: boolean): Promise<{ paused: boolean }> 
 // Rewrite managed crontab lines from scheduled-drops.yaml (arm/sync drops).
 export function reconcileCron(): Promise<{ armed: string[] }> {
   return send<{ armed: string[] }>('/api/cron/reconcile', 'POST')
+}
+
+// Scheduled-drop CRUD. The backend re-arms the crontab after each change, so
+// the response carries the resulting `armed` slug list.
+export type DropParams = Record<string, unknown>
+
+export function addDrop(slug: string, params: DropParams): Promise<{ armed: string[] }> {
+  return send<{ armed: string[] }>('/api/drops', 'POST', { slug, ...params })
+}
+
+export function updateDrop(slug: string, changes: DropParams): Promise<{ armed: string[] }> {
+  return send<{ armed: string[] }>(`/api/drops/${encodeURIComponent(slug)}`, 'PATCH', changes)
+}
+
+export function removeDrop(slug: string): Promise<void> {
+  return send(`/api/drops/${encodeURIComponent(slug)}`, 'DELETE').then(() => undefined)
 }

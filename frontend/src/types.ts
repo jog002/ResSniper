@@ -28,6 +28,11 @@ export interface Watch {
   fallback_times: string[]
   min_hours_out: number | null
   max_days_out: number | null
+  mode: string
+  days_of_week: string[]
+  min_days_out: number | null
+  target_date: string | null
+  expired: boolean
   poll_interval_sec: number
   hot_hours: number[]
   hot_poll_interval_sec: number | null
@@ -37,6 +42,8 @@ export interface Watch {
 export interface ScheduledDrop {
   slug: string
   provider: string
+  venue_id: number | null
+  venue_key: string | null
   drop_time_et: string | null
   days_in_advance: number
   party_size: number
