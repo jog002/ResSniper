@@ -70,11 +70,17 @@ def make_cron_line(slug, rule, workdir):
     )
 
 
-def main():
-    with open("scheduled-drops.yaml") as f:
-        config = yaml.safe_load(f)
+def reconcile_cron(drops_path="scheduled-drops.yaml"):
+    """Rewrite the ResSniper-managed crontab lines from scheduled-drops.yaml.
 
-    drops = config.get("drops", {})
+    Strips all managed lines, re-adds the self-update entry and one line per
+    drop. Returns the list of scheduled slugs. Reusable from the dashboard so
+    drops can be armed from the console.
+    """
+    with open(drops_path) as f:
+        config = yaml.safe_load(f) or {}
+
+    drops = config.get("drops", {}) or {}
     workdir = os.path.abspath(".")
 
     existing = read_crontab()
@@ -90,12 +96,24 @@ def main():
             f"0 1 * * *  cd {workdir} && {PYTHON} {UPDATE_SCRIPT}  {self_update_marker}"
         )
 
+    scheduled = []
     for slug, rule in drops.items():
         lines.append(make_cron_line(slug, rule, workdir))
-        print(f"Scheduled: {slug} ({rule['drop_time_et']} ET, +{rule['days_in_advance']}d)")
+        scheduled.append(slug)
 
     new_crontab = "\n".join(lines) + "\n"
     write_crontab(new_crontab)
+    return scheduled
+
+
+def main():
+    scheduled = reconcile_cron()
+    drops_path = "scheduled-drops.yaml"
+    with open(drops_path) as f:
+        drops = (yaml.safe_load(f) or {}).get("drops", {}) or {}
+    for slug in scheduled:
+        rule = drops[slug]
+        print(f"Scheduled: {slug} ({rule['drop_time_et']} ET, +{rule['days_in_advance']}d)")
     print("Crontab updated.")
 
 

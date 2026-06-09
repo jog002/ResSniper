@@ -1,4 +1,5 @@
 requests
 pyyaml
+ruamel.yaml
 playwright
 flask

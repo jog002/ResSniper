@@ -29,10 +29,18 @@ from datetime import datetime, timedelta
 import yaml
 from flask import Flask, Response, jsonify, request, send_from_directory
 
+import update_cron
+from lib import config_ops, lookups
+from lib.notifier import notify
+
 # Resolve everything relative to this file so the working directory doesn't
 # matter (launchd / cron may invoke us from elsewhere).
 ROOT = os.path.dirname(os.path.abspath(__file__))
-WEB_DIR = os.path.join(ROOT, "dashboard")
+# Prefer the built React SPA (dashboard/dist). Fall back to the legacy static
+# dashboard if the frontend hasn't been built yet.
+_DIST_DIR = os.path.join(ROOT, "dashboard", "dist")
+_LEGACY_DIR = os.path.join(ROOT, "dashboard")
+WEB_DIR = _DIST_DIR if os.path.exists(os.path.join(_DIST_DIR, "index.html")) else _LEGACY_DIR
 
 WATCH_RULES = os.path.join(ROOT, "watch-rules.yaml")
 SCHEDULED_DROPS = os.path.join(ROOT, "scheduled-drops.yaml")
@@ -232,6 +240,13 @@ def api_state():
             "fallback_times": rule.get("fallback_times", []),
             "min_hours_out": rule.get("min_hours_out"),
             "max_days_out": rule.get("max_days_out"),
+            "mode": rule.get("mode", "window"),
+            "days_of_week": rule.get("days_of_week", []),
+            "min_days_out": rule.get("min_days_out"),
+            # str() guards against a hand-edited unquoted date (parsed as a date
+            # object by PyYAML), which would otherwise break jsonify.
+            "target_date": str(rule["target_date"]) if rule.get("target_date") else None,
+            "expired": bool(rule.get("expired", False)),
             "poll_interval_sec": rule.get(
                 "poll_interval_sec", defaults.get("poll_interval_sec", 60)
             ),
@@ -254,6 +269,8 @@ def api_state():
         scheduled.append({
             "slug": slug,
             "provider": rule.get("provider", "resy"),
+            "venue_id": rule.get("venue_id"),
+            "venue_key": rule.get("venue_key"),
             "drop_time_et": rule.get("drop_time_et"),
             "days_in_advance": days_adv,
             "party_size": rule.get("party_size", 2),
@@ -276,6 +293,7 @@ def api_state():
             "watcher_running": running,
             "watcher_pid": pid,
             "watcher_uptime_sec": uptime,
+            "paused": bool(config.get("paused", False)),
             "last_poll": last_poll_global,
             "watch_count": len(watches),
             "scheduled_count": len(scheduled),
@@ -306,6 +324,109 @@ def api_logs():
 
 
 # --------------------------------------------------------------------------- #
+#  Write API (Tier 1)
+# --------------------------------------------------------------------------- #
+@app.errorhandler(config_ops.ConfigError)
+def _handle_config_error(e):
+    code = 400
+    if isinstance(e, config_ops.NotFoundError):
+        code = 404
+    elif isinstance(e, config_ops.ConflictError):
+        code = 409
+    return jsonify({"ok": False, "error": str(e)}), code
+
+
+@app.errorhandler(lookups.LookupError)
+def _handle_lookup_error(e):
+    return jsonify({"ok": False, "error": str(e)}), 502
+
+
+def _json_body() -> dict:
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        raise config_ops.ValidationError("Request body must be a JSON object.")
+    return data
+
+
+@app.route("/api/watches", methods=["POST"])
+def api_add_watch():
+    body = _json_body()
+    slug = body.get("slug")
+    params = {k: v for k, v in body.items() if k != "slug"}
+    entry = config_ops.add_watch(slug, params)
+    return jsonify({"ok": True, "slug": slug, "watch": entry}), 201
+
+
+@app.route("/api/watches/<slug>", methods=["PATCH"])
+def api_update_watch(slug):
+    body = _json_body()
+    entry = config_ops.update_watch(slug, body)
+    return jsonify({"ok": True, "slug": slug, "watch": entry})
+
+
+@app.route("/api/watches/<slug>", methods=["DELETE"])
+def api_remove_watch(slug):
+    config_ops.remove_watch(slug)
+    return jsonify({"ok": True, "slug": slug})
+
+
+@app.route("/api/notify/test", methods=["POST"])
+def api_test_notify():
+    notify("Test notification", "ResSniper notifications are working.", level="success")
+    return jsonify({"ok": True})
+
+
+@app.route("/api/lookup/resy", methods=["POST"])
+def api_lookup_resy():
+    body = _json_body()
+    result = lookups.resy_venue_id(body.get("url", ""))
+    return jsonify({"ok": True, **result})
+
+
+@app.route("/api/watcher/pause", methods=["POST"])
+def api_watcher_pause():
+    """Global soft-idle toggle. The running watcher hot-reloads this flag and
+    stops polling while paused, without exiting."""
+    body = _json_body()
+    paused = config_ops.set_global_paused(body.get("paused"))
+    return jsonify({"ok": True, "paused": paused})
+
+
+@app.route("/api/cron/reconcile", methods=["POST"])
+def api_cron_reconcile():
+    """Rewrite managed crontab lines from scheduled-drops.yaml (arm drops)."""
+    armed = update_cron.reconcile_cron()
+    return jsonify({"ok": True, "armed": armed})
+
+
+# Scheduled-drop CRUD. Each mutation re-arms the crontab so the YAML and the
+# installed cron lines never drift (create == install a cron job).
+@app.route("/api/drops", methods=["POST"])
+def api_add_drop():
+    body = _json_body()
+    slug = body.get("slug")
+    params = {k: v for k, v in body.items() if k != "slug"}
+    entry = config_ops.add_drop(slug, params)
+    armed = update_cron.reconcile_cron()
+    return jsonify({"ok": True, "slug": slug, "drop": entry, "armed": armed}), 201
+
+
+@app.route("/api/drops/<slug>", methods=["PATCH"])
+def api_update_drop(slug):
+    body = _json_body()
+    entry = config_ops.update_drop(slug, body)
+    armed = update_cron.reconcile_cron()
+    return jsonify({"ok": True, "slug": slug, "drop": entry, "armed": armed})
+
+
+@app.route("/api/drops/<slug>", methods=["DELETE"])
+def api_remove_drop(slug):
+    config_ops.remove_drop(slug)
+    armed = update_cron.reconcile_cron()
+    return jsonify({"ok": True, "slug": slug, "armed": armed})
+
+
+# --------------------------------------------------------------------------- #
 #  Static SPA
 # --------------------------------------------------------------------------- #
 @app.route("/")
@@ -320,8 +441,15 @@ def static_files(filename):
 
 @app.after_request
 def _no_cache(resp: Response):
-    # Keep the console showing fresh state.
-    if request.path.startswith("/api/"):
+    # Keep the console showing fresh state. The hashed /assets/ bundles are
+    # content-addressed (safe to cache forever), but the API and the SPA shell
+    # (index.html) must never be cached, or a rebuild's new bundle reference
+    # won't reach the browser.
+    if (
+        request.path.startswith("/api/")
+        or request.path == "/"
+        or request.path.endswith("index.html")
+    ):
         resp.headers["Cache-Control"] = "no-store"
     return resp
 

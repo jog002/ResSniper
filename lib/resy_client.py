@@ -5,7 +5,7 @@ from urllib.parse import urlencode
 from lib.provider_base import Slot
 
 # Re-export canonical exceptions for backward compat
-from lib.provider_base import AuthExpiredError, CaptchaError, RateLimitedError  # noqa: F401
+from lib.provider_base import AuthExpiredError, CaptchaError, RateLimitedError, WafBlockError  # noqa: F401
 
 API_BASE = "https://api.resy.com"
 PUBLIC_API_KEY = "VbWk7s3L4KiK5fzlO7JD3Q5EYolJI7n5"
@@ -48,7 +48,7 @@ class ResyClient:
         if r.status_code == 429:
             raise RateLimitedError(f"Rate limited (429): {r.text[:200]}")
         if r.status_code == 500 and len(r.content) == 0:
-            raise RateLimitedError("Rate limited (500 empty body — likely Imperva block)")
+            raise WafBlockError("Imperva block (500 empty body) — won't recover without IP change")
         if "captcha" in r.text.lower()[:500]:
             raise CaptchaError("Captcha challenge detected")
         r.raise_for_status()
